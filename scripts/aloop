@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Unified CLI wrapper for autonomous-loop.
+# Usage: aloop <init|run|status|doctor|update|uninstall|path|version|help> [args]
+set -euo pipefail
+
+resolve_path() {
+  local src="$1"
+  if command -v readlink >/dev/null 2>&1; then
+    readlink -f "$src" 2>/dev/null && return 0
+  fi
+  if command -v realpath >/dev/null 2>&1; then
+    realpath "$src" 2>/dev/null && return 0
+  fi
+  printf '%s\n' "$src"
+}
+
+SCRIPT_PATH="$(resolve_path "${BASH_SOURCE[0]}")"
+REPO_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+
+usage() {
+  cat <<'EOF'
+autonomous-loop CLI (aloop)
+
+Usage:
+  aloop init [project_dir]              Scaffold .loop/ and scripts/verify.sh in a project
+  aloop run [project_dir] [--tmux [S]]  Run loop_driver.sh (optionally detached in tmux session S)
+  aloop status [project_dir]            Show one-screen dashboard of a loop run
+  aloop doctor                          Verify installation, symlinks, dependencies, and agent CLIs
+  aloop update                          Pull latest autonomous-loop updates and refresh links
+  aloop uninstall [--purge]             Remove skill symlinks and CLI wrappers
+  aloop path                            Print the autonomous-loop repository path
+  aloop version                         Print installed git commit/version
+  aloop help                            Show this help message
+EOF
+}
+
+cmd_doctor() {
+  local missing_req=0
+  local skill_paths=(
+    "$HOME/.agents/skills/autonomous-loop"
+    "$HOME/.claude/skills/autonomous-loop"
+    "$HOME/.gemini/antigravity/skills/autonomous-loop"
+  )
+  local bin_dir="${AUTONOMOUS_LOOP_BIN_DIR:-$HOME/.local/bin}"
+
+  echo "== autonomous-loop doctor =="
+  echo "Repo: $REPO_DIR"
+  if [ -d "$REPO_DIR/.git" ]; then
+    echo "Git:  $(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown) ($(git -C "$REPO_DIR" branch --show-current 2>/dev/null || echo detached))"
+  fi
+
+  echo
+  echo "-- Skill Symlinks --"
+  for p in "${skill_paths[@]}"; do
+    if [ -L "$p" ] && [ "$(resolve_path "$p")" = "$REPO_DIR" ]; then
+      echo "  [OK]      $p -> $REPO_DIR"
+    elif [ -e "$p" ] || [ -L "$p" ]; then
+      echo "  [WARN]    $p points elsewhere ($(resolve_path "$p" 2>/dev/null || echo broken))"
+    else
+      echo "  [MISSING] $p"
+    fi
+  done
+
+  echo
+  echo "-- CLI & PATH --"
+  for name in aloop autonomous-loop; do
+    if [ -x "$bin_dir/$name" ]; then
+      echo "  [OK]      $bin_dir/$name"
+    else
+      echo "  [MISSING] $bin_dir/$name"
+    fi
+  done
+  case ":$PATH:" in
+    *":$bin_dir:"*) echo "  [OK]      $bin_dir is in PATH" ;;
+    *)              echo "  [WARN]    $bin_dir is NOT in PATH (run: export PATH=\"$bin_dir:\$PATH\")" ;;
+  esac
+
+  echo
+  echo "-- Required Linux Tools --"
+  for tool in bash git flock timeout sha256sum date; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      echo "  [OK]      $tool ($(command -v "$tool"))"
+    else
+      echo "  [MISSING] $tool (required)"
+      missing_req=1
+    fi
+  done
+
+  echo
+  echo "-- Recommended Tools --"
+  for tool in tmux curl jq lsof; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      echo "  [OK]      $tool"
+    else
+      echo "  [WARN]    $tool (recommended for unattended runs)"
+    fi
+  done
+
+  echo
+  echo "-- Agent CLIs --"
+  local found_agent=0
+  for agent in agy claude codex; do
+    if command -v "$agent" >/dev/null 2>&1; then
+      echo "  [OK]      $agent ($(command -v "$agent"))"
+      found_agent=1
+    else
+      echo "  [--]      $agent (not found)"
+    fi
+  done
+  if [ "$found_agent" -eq 0 ]; then
+    echo "  [WARN]    No supported agent CLI detected in PATH (set AGENT_CMD or install agy/claude)."
+  fi
+
+  return "$missing_req"
+}
+
+cmd_run() {
+  local use_tmux=0
+  local tmux_session="aloop"
+  local target_dir=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --tmux)
+        use_tmux=1
+        if [ $# -ge 2 ] && [[ "${2:-}" != -* ]] && [ ! -d "${2:-}" ]; then
+          tmux_session="$2"
+          shift
+        fi
+        ;;
+      --session)
+        use_tmux=1
+        tmux_session="${2:?missing session name after --session}"
+        shift
+        ;;
+      -h|--help)
+        exec bash "$REPO_DIR/scripts/loop_driver.sh" --help
+        ;;
+      *)
+        if [ -z "$target_dir" ]; then
+          target_dir="$1"
+        else
+          echo "Unexpected argument: $1" >&2
+          exit 1
+        fi
+        ;;
+    esac
+    shift
+  done
+
+  target_dir="${target_dir:-${PROJECT_DIR:-$PWD}}"
+  target_dir="$(cd "$target_dir" && pwd)"
+
+  if [ "$use_tmux" -eq 1 ]; then
+    if ! command -v tmux >/dev/null 2>&1; then
+      echo "tmux is not installed. Install tmux or run without --tmux." >&2
+      exit 1
+    fi
+    if tmux has-session -t "$tmux_session" 2>/dev/null; then
+      echo "tmux session '$tmux_session' already exists. Attach with: tmux attach -t $tmux_session" >&2
+      exit 1
+    fi
+    local env_args=()
+    for var in AGENT_TYPE AGENT_CMD AGY_FLAGS CLAUDE_FLAGS I_UNDERSTAND_SANDBOX \
+               MAX_HOURS MAX_RUNS MAX_IDLE_RUNS MAX_BUDGET_USD MAX_TURNS \
+               RUN_TIMEOUT PAUSE AUTO_ROLLBACK; do
+      if [ -n "${!var:-}" ]; then
+        env_args+=("$var=${!var}")
+      fi
+    done
+    local quoted_cmd
+    if [ "${#env_args[@]}" -gt 0 ]; then
+      printf -v quoted_cmd 'env %s bash %q %q' \
+        "$(printf '%q ' "${env_args[@]}")" \
+        "$REPO_DIR/scripts/loop_driver.sh" \
+        "$target_dir"
+    else
+      printf -v quoted_cmd 'bash %q %q' \
+        "$REPO_DIR/scripts/loop_driver.sh" \
+        "$target_dir"
+    fi
+    tmux new-session -d -s "$tmux_session" -c "$target_dir" "$quoted_cmd"
+    echo "Started autonomous-loop in tmux session '$tmux_session' for $target_dir"
+    echo "  Attach: tmux attach -t $tmux_session"
+    echo "  Status: aloop status $target_dir"
+  else
+    exec bash "$REPO_DIR/scripts/loop_driver.sh" "$target_dir"
+  fi
+}
+
+cmd="${1:-help}"
+if [ $# -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  init)
+    exec bash "$REPO_DIR/scripts/init_loop.sh" "${1:-.}"
+    ;;
+  run|start)
+    cmd_run "$@"
+    ;;
+  status)
+    exec bash "$REPO_DIR/scripts/status.sh" "${1:-.}"
+    ;;
+  doctor)
+    cmd_doctor
+    ;;
+  update)
+    if [ ! -d "$REPO_DIR/.git" ]; then
+      echo "$REPO_DIR is not a git repository; cannot self-update." >&2
+      exit 1
+    fi
+    git -C "$REPO_DIR" pull --ff-only
+    exec bash "$REPO_DIR/install.sh" --local --no-deps --no-shell-rc --yes
+    ;;
+  uninstall)
+    exec bash "$REPO_DIR/install.sh" --uninstall "$@"
+    ;;
+  path)
+    printf '%s\n' "$REPO_DIR"
+    ;;
+  version|-v|--version)
+    if [ -d "$REPO_DIR/.git" ]; then
+      git -C "$REPO_DIR" log -1 --format="%h %cs" 2>/dev/null || echo "unknown"
+    else
+      echo "unknown"
+    fi
+    ;;
+  help|-h|--help)
+    usage
+    ;;
+  *)
+    echo "Unknown command: $cmd" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

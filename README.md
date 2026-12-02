@@ -7,6 +7,7 @@
 
 ## Table of Contents
 - [Overview](#overview)
+- [Instant Linux Setup](#instant-linux-setup)
 - [Repository & File Structure](#repository--file-structure)
 - [Runtime State Architecture (`.loop/`)](#runtime-state-architecture-loop)
 - [The 12 Prime Rules](#the-12-prime-rules)
@@ -42,16 +43,56 @@ Most AI coding agents stall, hallucinate, drift, or burn tokens when left alone:
 
 ---
 
+## Instant Linux Setup
+
+Set up `autonomous-loop` on any fresh Linux machine (Ubuntu/Debian, Fedora/RHEL, Arch, Alpine, openSUSE) in **one command**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yokunal/autonomous-loop/main/install.sh | bash -s -- --with-deps --with-rules
+```
+
+Or if you already cloned the repo:
+
+```bash
+git clone https://github.com/yokunal/autonomous-loop.git
+bash autonomous-loop/install.sh --with-deps --with-rules
+```
+
+### What `install.sh` does
+1. Clones (or updates) the repository in `~/.local/share/autonomous-loop` (or uses your existing local clone).
+2. Symlinks the skill into `~/.agents/skills/autonomous-loop`, `~/.claude/skills/autonomous-loop`, and `~/.gemini/antigravity/skills/autonomous-loop`.
+3. Installs the `aloop` (and `autonomous-loop`) CLI wrapper into `~/.local/bin` and ensures `~/.local/bin` is on your `PATH`.
+4. With `--with-deps`, installs missing Linux utilities (`git`, `tmux`, `curl`, `jq`, `lsof`, `util-linux`, `coreutils`).
+5. With `--with-rules`, idempotently adds the `autonomous-loop` rule pointer to `~/AGENTS.md` and `~/.claude/CLAUDE.md`.
+6. Runs `aloop doctor` to verify symlinks, tools, and detected agent CLIs (`agy`, `claude`, `codex`).
+
+### Quick CLI Usage (`aloop`)
+
+```bash
+aloop init ~/my-project        # Scaffold .loop/ and scripts/verify.sh
+aloop run ~/my-project --tmux  # Start loop_driver.sh detached in tmux
+aloop status ~/my-project      # Check live progress & heartbeat
+aloop doctor                   # Verify installation & dependencies
+aloop update                   # Pull latest updates & refresh links
+aloop uninstall                # Remove skill symlinks and CLI wrappers
+```
+
+---
+
 ## Repository & File Structure
 
 ```
 autonomous-loop/
+├── install.sh                        # One-command Linux bootstrap & skill linker
 ├── SKILL.md                          # Primary agent skill protocol specification
 ├── README.md                         # Comprehensive documentation & Antigravity CLI usage
 ├── scripts/
+│   ├── aloop                         # Unified CLI wrapper (init, run, status, doctor, update)
 │   ├── init_loop.sh                  # Project scaffold script (initializes .loop/ directory)
 │   ├── loop_driver.sh                # Resilient multi-session outer supervisor loop
 │   └── status.sh                     # Single-screen dashboard & health check script
+├── tests/
+│   └── test_install.sh               # Sandboxed end-to-end installer & CLI tests
 └── references/
     ├── failure-playbook.md           # Diagnostic playbook for environment and process failures
     ├── rea-integration.md            # Reverse engineering & REA MCP tool calling integration
@@ -64,10 +105,13 @@ autonomous-loop/
 
 | Component | Path | Description |
 |---|---|---|
+| **Instant Installer** | `install.sh` | One-command Linux installer supporting remote `curl \| bash` bootstrap, dependency installation (`--with-deps`), global rules (`--with-rules`), and `--uninstall`. |
+| **CLI Wrapper** | `scripts/aloop` | Unified `aloop` / `autonomous-loop` command for `init`, `run --tmux`, `status`, `doctor`, `update`, and `uninstall`. |
 | **Core Protocol** | `SKILL.md` | The universal instruction manual for the agent. Contains the 12 Prime Rules, 9-step execution cycle, anti-stuck ladder, safety tiers, and stop budgets. |
 | **Scaffolding Tool** | `scripts/init_loop.sh` | Sets up a target project repository with the `.loop/` folder, templates, starter task queue, and a failing `scripts/verify.sh` template. |
 | **Outer Supervisor** | `scripts/loop_driver.sh` | A POSIX bash supervisor that manages multi-session agent execution. Features file locking (`flock`), progress fingerprinting, automated backoff, timeout enforcement, and circuit breaking. |
 | **Health Dashboard** | `scripts/status.sh` | Displays a real-time status summary: heartbeat freshness, task counts (done/todo/blocked), recent commits, driver logs, and final report status. |
+| **Install Tests** | `tests/test_install.sh` | Isolated `$HOME` sandbox tests covering local/remote install, idempotency, `aloop` commands, mock loop runs, and `--uninstall --purge`. |
 | **State Templates** | `references/state-templates.md` | Standard markdown templates for `GOAL.md`, `TASKS.md`, `LOG.md`, `STATUS.md`, `DECISIONS.md`, `ERRORS.md`, and `FINAL_REPORT.md`. |
 | **Failure Playbook** | `references/failure-playbook.md` | Actionable fixes for common overnight crashes: zombie ports, out-of-memory, swap exhaustion, package lock errors, and timeout hangs. |
 | **REA Integration** | `references/rea-integration.md` | Calling REA MCP tools (`ServerName: "rea"`), processing binary evidence, decompiling, and verifying fidelity. |

@@ -53,7 +53,16 @@ tmux new -s loop
 
 ## 3. Installing the skill
 
-Copy the whole `autonomous-loop/` folder (SKILL.md, scripts/, references/).
+Run the one-command Linux installer on any fresh VPS or workstation:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yokunal/autonomous-loop/main/install.sh | bash -s -- --with-deps --with-rules
+aloop doctor
+```
+
+This clones the repo to `~/.local/share/autonomous-loop`, installs the `aloop` CLI in `~/.local/bin`, symlinks the skill to all standard global agent locations, and optionally installs dependencies and rules.
+
+Manual locations (if installing by hand or per-project):
 
 | Agent | Global location | Project location |
 |---|---|---|

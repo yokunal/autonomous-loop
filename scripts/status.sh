@@ -16,9 +16,15 @@ if [ -f .loop/STATUS.md ]; then
 fi
 echo
 echo "== TASKS =="
-done_n=$(grep -c '^- \[x\]' .loop/TASKS.md 2>/dev/null); todo_n=$(grep -c '^- \[ \]' .loop/TASKS.md 2>/dev/null); blk_n=$(grep -c '^- \[!\]' .loop/TASKS.md 2>/dev/null)
-echo "done=$done_n todo=$todo_n blocked=$blk_n"
-grep -E '^- \[!\]' .loop/TASKS.md 2>/dev/null
+if [ -f .loop/TASKS.md ]; then
+  done_n=$(grep -c '^- \[x\]' .loop/TASKS.md 2>/dev/null || true)
+  todo_n=$(grep -c '^- \[ \]' .loop/TASKS.md 2>/dev/null || true)
+  blk_n=$(grep -c '^- \[!\]' .loop/TASKS.md 2>/dev/null || true)
+  echo "done=${done_n:-0} todo=${todo_n:-0} blocked=${blk_n:-0}"
+  grep -E '^- \[!\]' .loop/TASKS.md 2>/dev/null || true
+else
+  echo "No .loop/TASKS.md found."
+fi
 echo
 echo "== LAST LOG =="; tail -n 20 .loop/LOG.md 2>/dev/null
 echo

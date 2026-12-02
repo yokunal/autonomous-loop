@@ -1,10 +1,31 @@
 #!/usr/bin/env bash
 # Universal outer loop: relaunches a fresh agent session until .loop/STATE says FINISHED/STOPPED,
 # a budget runs out, or several sessions in a row make no progress.
-# Usage: PROJECT_DIR=~/proj [MAX_HOURS=8] bash loop_driver.sh
+# Usage: PROJECT_DIR=~/proj [MAX_HOURS=8] bash loop_driver.sh [project_dir]
 set -uo pipefail
 
-PROJECT_DIR="${PROJECT_DIR:-$PWD}"
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  cat <<'EOF'
+Usage: loop_driver.sh [project_dir]
+
+Environment variables:
+  PROJECT_DIR         Target project directory (default: $PWD or positional arg)
+  AGENT_TYPE          Force 'agy' or 'claude' (auto-detected by default)
+  AGENT_CMD           Custom shell command for one agent session
+  I_UNDERSTAND_SANDBOX=1  Pass --dangerously-skip-permissions on disposable machines
+  MAX_HOURS           Total wall-clock budget in hours (default: 2)
+  MAX_RUNS            Max agent sessions (default: 10)
+  MAX_IDLE_RUNS       Circuit breaker after N no-progress runs (default: 3)
+  RUN_TIMEOUT         Seconds per session (default: 3600)
+  MAX_BUDGET_USD      Claude max budget USD (default: 5.00)
+  MAX_TURNS           Claude max turns per session (default: 80)
+  PAUSE               Seconds between sessions (default: 20)
+  AUTO_ROLLBACK       1 to reset corrupted git state on failure (default: 1)
+EOF
+  exit 0
+fi
+
+PROJECT_DIR="${1:-${PROJECT_DIR:-$PWD}}"
 MAX_RUNS="${MAX_RUNS:-10}"
 MAX_HOURS="${MAX_HOURS:-2}"
 MAX_IDLE_RUNS="${MAX_IDLE_RUNS:-3}"
